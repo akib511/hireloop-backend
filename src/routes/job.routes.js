@@ -1,11 +1,14 @@
 import express from "express";
 import { ObjectId } from "mongodb";
+
 import {
   jobs,
   notifications,
   applications,
   users,
+  payments,
 } from "../config/db.js";
+
 import {
   verifyToken,
   requireRole,
@@ -13,7 +16,10 @@ import {
 
 const router = express.Router();
 
+// ==========================================
 // GET: Recruiter Dashboard Statistics
+// ==========================================
+
 router.get(
   "/recruiter/dashboard",
   verifyToken,
@@ -22,7 +28,6 @@ router.get(
     try {
       const recruiterId = req.user.id;
 
-      // Get recruiter's jobs
       const recruiterJobs = await jobs
         .find({ recruiterId })
         .sort({ createdAt: -1 })
@@ -30,7 +35,6 @@ router.get(
 
       const jobIds = recruiterJobs.map((job) => job._id.toString());
 
-      // Get applications for recruiter's jobs
       const recruiterApplications = jobIds.length
         ? await applications
             .find({ jobId: { $in: jobIds } })
@@ -38,7 +42,6 @@ router.get(
             .toArray()
         : [];
 
-      // Get applicant users
       const userIds = [
         ...new Set(
           recruiterApplications
@@ -106,11 +109,11 @@ router.get(
         },
         recentApplications,
         recentJobs: recruiterJobs.slice(0, 5).map((job) => ({
-  ...job,
-  applicationCount: recruiterApplications.filter(
-    (application) => application.jobId === job._id.toString()
-  ).length,
-})),
+          ...job,
+          applicationCount: recruiterApplications.filter(
+            (application) => application.jobId === job._id.toString()
+          ).length,
+        })),
       });
     } catch (error) {
       res.status(500).send({
@@ -121,7 +124,109 @@ router.get(
   }
 );
 
-// GET: All jobs for Admin
+// ==========================================
+// GET: Admin Dashboard Statistics
+// ==========================================
+
+router.get(
+  "/admin/dashboard",
+  verifyToken,
+  requireRole("admin"),
+  async (req, res) => {
+    try {
+      const [
+        totalJobs,
+        pendingJobs,
+        approvedJobs,
+        rejectedJobs,
+        totalUsers,
+        totalRecruiters,
+        totalSeekers,
+        revenueByCurrency,
+      ] = await Promise.all([
+        jobs.countDocuments({}),
+        jobs.countDocuments({ status: "pending" }),
+        jobs.countDocuments({ status: "approved" }),
+        jobs.countDocuments({ status: "rejected" }),
+
+        users.countDocuments({}),
+        users.countDocuments({ role: "recruiter" }),
+        users.countDocuments({ role: "seeker" }),
+
+        payments
+          .aggregate([
+            {
+              $match: {
+                payment_status: "paid",
+                amountTotal: { $exists: true },
+              },
+            },
+            {
+              $group: {
+                _id: {
+                  $ifNull: ["$currency", "UNKNOWN"],
+                },
+                totalAmount: {
+                  $sum: "$amountTotal",
+                },
+                transactions: {
+                  $sum: 1,
+                },
+              },
+            },
+            {
+              $project: {
+                _id: 0,
+                currency: "$_id",
+                totalAmount: 1,
+                transactions: 1,
+              },
+            },
+          ])
+          .toArray(),
+      ]);
+
+      const totalTransactions = revenueByCurrency.reduce(
+        (total, item) => total + item.transactions,
+        0
+      );
+
+      res.send({
+        success: true,
+        stats: {
+          totalJobs,
+          pendingJobs,
+          approvedJobs,
+          rejectedJobs,
+
+          totalUsers,
+          totalRecruiters,
+          totalSeekers,
+
+          totalTransactions,
+
+          revenueByCurrency: revenueByCurrency.map((item) => ({
+            currency: item.currency,
+            totalAmount: item.totalAmount / 100,
+            transactions: item.transactions,
+          })),
+        },
+      });
+    } catch (error) {
+      console.error("Admin dashboard error:", error);
+
+      res.status(500).send({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+);
+
+// ==========================================
+// GET: All Jobs for Admin
+// ==========================================
+
 router.get(
   "/admin/all",
   verifyToken,
@@ -146,49 +251,10 @@ router.get(
   }
 );
 
-
-
-// GET: Admin Dashboard Statistics
-router.get(
-  "/admin/dashboard",
-  verifyToken,
-  requireRole("admin"),
-  async (req, res) => {
-    try {
-      const [
-        totalJobs,
-        pendingJobs,
-        approvedJobs,
-        rejectedJobs,
-        totalUsers,
-      ] = await Promise.all([
-        jobs.countDocuments({}),
-        jobs.countDocuments({ status: "pending" }),
-        jobs.countDocuments({ status: "approved" }),
-        jobs.countDocuments({ status: "rejected" }),
-        users.countDocuments({}),
-      ]);
-
-      res.send({
-        success: true,
-        stats: {
-          totalJobs,
-          pendingJobs,
-          approvedJobs,
-          rejectedJobs,
-          totalUsers,
-        },
-      });
-    } catch (error) {
-      res.status(500).send({
-        success: false,
-        message: error.message,
-      });
-    }
-  }
-);
-
+// ==========================================
 // PATCH: Admin Approve or Reject a Job
+// ==========================================
+
 router.patch(
   "/admin/:id/status",
   verifyToken,
@@ -245,7 +311,10 @@ router.patch(
   }
 );
 
-// GET: All approved jobs with filters
+// ==========================================
+// GET: All Approved Jobs with Filters
+// ==========================================
+
 router.get("/", async (req, res) => {
   try {
     const query = {
@@ -276,17 +345,24 @@ router.get("/", async (req, res) => {
 
     res.send(result);
   } catch (error) {
-    res.status(500).send({ message: error.message });
+    res.status(500).send({
+      message: error.message,
+    });
   }
 });
 
-// GET: Single job details
+// ==========================================
+// GET: Single Job Details
+// ==========================================
+
 router.get("/:id", async (req, res) => {
   try {
     const { id } = req.params;
 
     if (!ObjectId.isValid(id)) {
-      return res.status(404).send({ message: "Job not found" });
+      return res.status(404).send({
+        message: "Job not found",
+      });
     }
 
     const result = await jobs.findOne({
@@ -294,16 +370,23 @@ router.get("/:id", async (req, res) => {
     });
 
     if (!result) {
-      return res.status(404).send({ message: "Job not found" });
+      return res.status(404).send({
+        message: "Job not found",
+      });
     }
 
     res.send(result);
   } catch (error) {
-    res.status(500).send({ message: error.message });
+    res.status(500).send({
+      message: error.message,
+    });
   }
 });
 
-// POST: Create a new job (Recruiter only)
+// ==========================================
+// POST: Create a New Job (Recruiter Only)
+// ==========================================
+
 router.post(
   "/",
   verifyToken,
@@ -341,12 +424,17 @@ router.post(
         insertedId: result.insertedId,
       });
     } catch (error) {
-      res.status(500).send({ message: error.message });
+      res.status(500).send({
+        message: error.message,
+      });
     }
   }
 );
 
-// DELETE: Delete own job (Recruiter only)
+// ==========================================
+// DELETE: Delete Own Job (Recruiter Only)
+// ==========================================
+
 router.delete(
   "/:id",
   verifyToken,
@@ -377,7 +465,9 @@ router.delete(
         message: "Job deleted successfully",
       });
     } catch (error) {
-      res.status(500).send({ message: error.message })
+      res.status(500).send({
+        message: error.message,
+      });
     }
   }
 );

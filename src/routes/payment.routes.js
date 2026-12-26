@@ -63,13 +63,28 @@ router.post("/checkout-verify", async (req, res) => {
       });
     }
 
-    // Save payment information
+    // Save complete payment information
     const paymentInfo = {
       sessionId,
+      userId,
+      userName: user.name || "Unknown",
+      userEmail: user.email,
+
+      amount: session.amount_total / 100,
+      amountTotal: session.amount_total,
+      currency: session.currency?.toUpperCase() || "USD",
+
       status: session.status,
       payment_status: session.payment_status,
-      userId,
-      payment_intent: session.payment_intent,
+
+      payment_intent:
+        typeof session.payment_intent === "string"
+          ? session.payment_intent
+          : session.payment_intent?.id || null,
+
+      paymentMethod: "Stripe",
+
+      createdAt: new Date(),
     };
 
     const result = await payments.insertOne(paymentInfo);
@@ -77,13 +92,20 @@ router.post("/checkout-verify", async (req, res) => {
     // Activate premium membership
     const updateResult = await users.updateOne(
       { _id: new ObjectId(userId) },
-      { $set: { premium: true } }
+      {
+        $set: {
+          premium: true,
+        },
+      }
     );
 
     res.send({
       success: true,
       message: "Payment verified and premium activated successfully",
-      result,
+      result: {
+        ...paymentInfo,
+        _id: result.insertedId,
+      },
       updateResult,
     });
   } catch (error) {

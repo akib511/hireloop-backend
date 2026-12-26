@@ -147,6 +147,47 @@ router.get(
 );
 
 
+
+// GET: Admin Dashboard Statistics
+router.get(
+  "/admin/dashboard",
+  verifyToken,
+  requireRole("admin"),
+  async (req, res) => {
+    try {
+      const [
+        totalJobs,
+        pendingJobs,
+        approvedJobs,
+        rejectedJobs,
+        totalUsers,
+      ] = await Promise.all([
+        jobs.countDocuments({}),
+        jobs.countDocuments({ status: "pending" }),
+        jobs.countDocuments({ status: "approved" }),
+        jobs.countDocuments({ status: "rejected" }),
+        users.countDocuments({}),
+      ]);
+
+      res.send({
+        success: true,
+        stats: {
+          totalJobs,
+          pendingJobs,
+          approvedJobs,
+          rejectedJobs,
+          totalUsers,
+        },
+      });
+    } catch (error) {
+      res.status(500).send({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+);
+
 // PATCH: Admin Approve or Reject a Job
 router.patch(
   "/admin/:id/status",

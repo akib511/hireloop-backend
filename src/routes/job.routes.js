@@ -143,16 +143,21 @@ router.get(
         totalRecruiters,
         totalSeekers,
         revenueByCurrency,
+        recentTransactions,
+        recentJobSubmissions,
       ] = await Promise.all([
+        // Job Statistics
         jobs.countDocuments({}),
         jobs.countDocuments({ status: "pending" }),
         jobs.countDocuments({ status: "approved" }),
         jobs.countDocuments({ status: "rejected" }),
 
+        // User Statistics
         users.countDocuments({}),
         users.countDocuments({ role: "recruiter" }),
         users.countDocuments({ role: "seeker" }),
 
+        // Revenue Statistics
         payments
           .aggregate([
             {
@@ -184,6 +189,22 @@ router.get(
             },
           ])
           .toArray(),
+
+        // Recent Transactions
+        payments
+          .find({
+            payment_status: "paid",
+          })
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .toArray(),
+
+        // Recent Job Submissions
+        jobs
+          .find({})
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .toArray(),
       ]);
 
       const totalTransactions = revenueByCurrency.reduce(
@@ -193,6 +214,7 @@ router.get(
 
       res.send({
         success: true,
+
         stats: {
           totalJobs,
           pendingJobs,
@@ -211,6 +233,25 @@ router.get(
             transactions: item.transactions,
           })),
         },
+
+        recentTransactions: recentTransactions.map((payment) => ({
+          _id: payment._id,
+          userName: payment.userName || "Unknown User",
+          userEmail: payment.userEmail || "",
+          amount: payment.amount,
+          currency: payment.currency || "USD",
+          paymentMethod: payment.paymentMethod || "Stripe",
+          createdAt: payment.createdAt,
+        })),
+
+        recentJobSubmissions: recentJobSubmissions.map((job) => ({
+          _id: job._id,
+          title: job.title || "Untitled Job",
+          company: job.company || "Unknown Company",
+          location: job.location || "Not specified",
+          status: job.status || "pending",
+          createdAt: job.createdAt,
+        })),
       });
     } catch (error) {
       console.error("Admin dashboard error:", error);
